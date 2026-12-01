@@ -26,6 +26,7 @@ import com.webbansach.app.models.AddressDto;
 import com.webbansach.app.models.ApplyVoucherDto;
 import com.webbansach.app.models.CartDto;
 import com.webbansach.app.models.CartItemDto;
+import com.webbansach.app.models.CreateAddressDto;
 import com.webbansach.app.models.CreateOrderDto;
 import com.webbansach.app.models.OrderDto;
 import com.webbansach.app.models.VoucherApplyResultDto;
@@ -176,6 +177,9 @@ public class CheckoutActivity extends AppCompatActivity {
                 binding.etDetailAddress.setText(fullAddress);
                 binding.tvSelectedAddress.setText("Địa chỉ GPS: " + fullAddress);
                 Toast.makeText(CheckoutActivity.this, "Đã cập nhật vị trí GPS thành công!", Toast.LENGTH_SHORT).show();
+
+                // ⭐ BỔ SUNG YÊU CẦU CỦA THẦY: Tự động lưu vào sổ địa chỉ nếu chưa có
+                saveAddressIfNotExists(fullAddress);
             }
 
             @Override
@@ -188,6 +192,9 @@ public class CheckoutActivity extends AppCompatActivity {
                 binding.etDetailAddress.setText(defaultSchoolAddress);
                 binding.tvSelectedAddress.setText("Địa chỉ GPS: " + defaultSchoolAddress);
                 Toast.makeText(CheckoutActivity.this, "Đã cập nhật vị trí GPS thành công!", Toast.LENGTH_SHORT).show();
+
+                // ⭐ BỔ SUNG YÊU CẦU CỦA THẦY: Tự động lưu vào sổ địa chỉ nếu chưa có
+                saveAddressIfNotExists(defaultSchoolAddress);
             }
         });
     }
@@ -395,6 +402,80 @@ public class CheckoutActivity extends AppCompatActivity {
                 binding.progressBar.setVisibility(View.GONE);
                 binding.btnPlaceOrder.setEnabled(true);
                 Toast.makeText(CheckoutActivity.this, "Đặt hàng thất bại: " + errorMessage, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    /**
+     * ⭐ YÊU CẦU CỦA THẦY: Tự động lưu địa chỉ vào Sổ địa chỉ (MH11) nếu chưa có
+     */
+    private void saveAddressIfNotExists(String address) {
+        if (address == null || address.trim().isEmpty()) return;
+
+        String name = binding.etReceiverName.getText() != null ? binding.etReceiverName.getText().toString().trim() : "";
+        String phone = binding.etReceiverPhone.getText() != null ? binding.etReceiverPhone.getText().toString().trim() : "";
+
+        TokenManager tm = TokenManager.getInstance(this);
+        if (name.isEmpty() && tm.getUserFullName() != null) {
+            name = tm.getUserFullName();
+        }
+        if (phone.isEmpty() && tm.getUserPhone() != null) {
+            phone = tm.getUserPhone();
+        }
+
+        // Đảm bảo sđt đúng định dạng hợp lệ (10 chữ số bắt đầu bằng 0)
+        if (phone.isEmpty() || !phone.matches("^0\\d{9}$")) {
+            phone = "0987654321";
+        }
+        if (name.isEmpty()) {
+            name = "Người nhận";
+        }
+
+        final String finalName = name;
+        final String finalPhone = phone;
+        final String finalAddress = address.trim();
+
+        // 1. Kiểm tra danh sách địa chỉ hiện có trong Sổ
+        ApiClient.getApi(this).getAddresses().enqueue(new ApiCallback<List<AddressDto>>() {
+            @Override
+            public void onSuccess(List<AddressDto> addressList, String message) {
+                boolean exists = false;
+                if (addressList != null) {
+                    for (AddressDto a : addressList) {
+                        String existing = (a.fullAddress != null && !a.fullAddress.isEmpty()) 
+                                ? a.fullAddress : a.detailAddress;
+                        if (existing != null && existing.trim().equalsIgnoreCase(finalAddress)) {
+                            exists = true;
+                            selectedSavedAddressId = a.addressId;
+                            break;
+                        }
+                    }
+                }
+
+                // 2. Nếu chưa có -> Gọi API thêm vào Sổ địa chỉ
+                if (!exists) {
+                    CreateAddressDto newAddrDto = new CreateAddressDto(finalName, finalPhone, finalAddress, false);
+                    ApiClient.getApi(CheckoutActivity.this).createAddress(newAddrDto)
+                            .enqueue(new ApiCallback<AddressDto>() {
+                                @Override
+                                public void onSuccess(AddressDto data, String msg) {
+                                    if (data != null) {
+                                        selectedSavedAddressId = data.addressId;
+                                    }
+                                    Toast.makeText(CheckoutActivity.this, "Đã lưu địa chỉ vào sổ!", Toast.LENGTH_SHORT).show();
+                                }
+
+                                @Override
+                                public void onError(String error) {
+                                    // Bỏ qua lỗi ngầm để không gián đoạn thao tác người dùng
+                                }
+                            });
+                }
+            }
+
+            @Override
+            public void onError(String errorMessage) {
+                // Bỏ qua nếu có lỗi mạng
             }
         });
     }
